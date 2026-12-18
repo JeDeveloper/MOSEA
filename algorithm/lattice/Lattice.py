@@ -94,7 +94,8 @@ class Lattice:
                     coords=new_coords,
                     cargo=old_v.cargo,
                     cargo_coords=old_v.cargo_coords,
-                    id=len(voxels) + len(self.unit_cell_voxels)
+                    id=len(voxels) + len(self.unit_cell_voxels),
+                    features=old_v.features
                 )
                 self.unit_cell_voxels.append(new_v)
                 seen.add(new_coords)

@@ -27,16 +27,28 @@ class Bond:
         return self.partner.voxel if self.partner else None
 
 class Voxel:
-    def __init__(self, coords: tuple[float, float, float], cargo: int, 
-                 cargo_coords: tuple[float, float, float]=(0,0,0), id: int=None):
+    def __init__(self, coords: tuple[float, float, float], cargo: int,
+                 cargo_coords: tuple[float, float, float]=(0,0,0), id: int=None,
+                 features=()):
         """the essential unit of our lattice ---
-        a point group with 6 bonds + an oriented cargo"""
+        a point group with 6 bonds + an oriented cargo
+
+        features: other things attached to the voxel, as (offset, label) pairs: offset is
+        a point relative to the voxel's center and label is an int naming what is there
+        (e.g. a plate just inside a face, or a rod along an edge). Labels are separate from
+        cargo values. Symmetry compares features the way it compares cargo, so two voxels
+        are only symmetric if their features match too. When several voxels list a feature
+        at the same point with the same label, it is one object they share (a rod along an
+        edge that four voxels touch), and the symmetry search counts it once."""
 
         # essential info
         self.id = id # ID is the voxel's index into parent Lattice)
         self.coords = coords
         self.cargo = cargo
         self.cargo_coords = cargo_coords
+        self.features: tuple[tuple[tuple[float, float, float], int], ...] = tuple(
+            (tuple(float(c) for c in offset), int(label)) for offset, label in features
+        )
         # mesovoxel id - which unique voxel in the unique set does this correspond 
         # to, and is it complementary? (-)
         self.id2 = None
@@ -89,7 +101,10 @@ class Voxel:
         return False
 
     def __str__(self):
-        str1 = f"voxel (id1={self.id}, id2={self.id2}) @ {self.coords} | cargo={self.cargo} @ {self.cargo_coords}:\n---"
+        str1 = f"voxel (id1={self.id}, id2={self.id2}) @ {self.coords} | cargo={self.cargo} @ {self.cargo_coords}"
+        if self.features:
+            str1 += f" | features={list(self.features)}"
+        str1 += ":\n---"
         for v_coords, bond in self.bonds.items():
             i = self.vertices.index(v_coords)
             str2 = f"\n -> {self.v_names[i]}: color={bond.color}, type={bond.type} ---> {bond.get_partner().get_label()} of voxel (id1={bond.get_partner_voxel().id}, id2={bond.get_partner_voxel().id2}) @ {bond.get_partner_voxel().coords}"

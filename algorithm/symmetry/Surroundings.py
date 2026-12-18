@@ -14,18 +14,26 @@ class Surroundings:
         self.rel = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)  # (K, 3)
 
     
-    def voxel_surroundings2(self, voxel) -> tuple[list[tuple[float, float, float]], list[int]]:
+    # first column of a surroundings label: what kind of point it is
+    CARGO_POINT = 0
+    FEATURE_POINT = 1
+
+    def voxel_surroundings2(self, voxel) -> tuple[np.ndarray, np.ndarray]:
         """
-        Returns a cube of the surrounding cargo coordinates with respect to the supplied one.
-        The dimensions are (2*max_dim+1)^3, where max_dim is the largest dimension of the lattice.
-        The returned lists are ordered such that coords[i] corresponds to cargos[i].
+        Returns the cargo and feature points in a cube of voxels around the supplied one.
+        The cube is (2*max_dim+1)^3 voxels, where max_dim is the largest dimension of the lattice.
+        Every voxel in it gives one cargo point, and one point for each of its features
+        (see Voxel's features). A feature that several voxels list at the same point
+        with the same label is one shared object, so it gives one point.
+        The returned arrays are ordered such that coords[i] corresponds to cargos[i].
 
         Args:
             voxel: Voxel or voxel.id corresponding to what you want the surroundings of
         Returns:
-            coords: List of coordinates (x, y, z) of the surroundings with respect to
-                    the supplied voxel's cargo position
-            cargos: List of cargo types at each corresponding coordinate
+            coords: (N, 3) int array, coordinates of the points relative to the supplied
+                    voxel's center, times SCALE
+            cargos: (N, 2) int array, the label of each point: (CARGO_POINT, cargo type)
+                    or (FEATURE_POINT, feature label)
         """
         v = self.lattice.get_voxel(voxel)
         rel = self.rel
@@ -40,18 +48,35 @@ class Surroundings:
         K = rel.shape[0]
         coords = np.empty((K, 3), dtype=np.float32)
         cargos = np.empty((K,), dtype=np.int32)
+        feature_points = set()  # {(x, y, z, label)}, scaled to ints so shared features merge
         for i in range(K):
             # we get the original voxel from the absolute coordinate system
             og_voxel = self.lattice.get_voxel((int(abs_x[i]), int(abs_y[i]), int(abs_z[i])))
 
-            # but construct the surroundings from our relative (translated) one 
+            # but construct the surroundings from our relative (translated) one
             coords[i, 0] = float(rel[i, 0]) + float(og_voxel.cargo_coords[0])
             coords[i, 1] = float(rel[i, 1]) + float(og_voxel.cargo_coords[1])
             coords[i, 2] = float(rel[i, 2]) + float(og_voxel.cargo_coords[2])
             cargos[i] = og_voxel.cargo
 
+            for offset, label in og_voxel.features:
+                feature_points.add((
+                    int(round((float(rel[i, 0]) + offset[0]) * self.SCALE)),
+                    int(round((float(rel[i, 1]) + offset[1]) * self.SCALE)),
+                    int(round((float(rel[i, 2]) + offset[2]) * self.SCALE)),
+                    label,
+                ))
+
         coords_i = np.rint(coords * self.SCALE).astype(np.int32)
-        return coords_i, cargos.astype(np.int32, copy=False)
+        labels = np.stack([np.full(K, self.CARGO_POINT, dtype=np.int32), cargos], axis=1)
+        if feature_points:
+            points = np.array(sorted(feature_points), dtype=np.int32)
+            coords_i = np.concatenate([coords_i, points[:, :3]])
+            labels = np.concatenate([
+                labels,
+                np.stack([np.full(len(points), self.FEATURE_POINT, dtype=np.int32), points[:, 3]], axis=1),
+            ])
+        return coords_i, labels
 
     def rotate(self, surr_dict: dict[tuple[float, float, float], int], rotation) -> dict[tuple[float, float, float], int]:
         """
@@ -83,12 +108,14 @@ class Surroundings:
         """
         Turn (coords, cargos) into a canonical order so we can compare with array_equal.
         - rounds coords to kill float noise
-        - sorts rows lexicographically by (x,y,z)
+        - sorts rows lexicographically by (x,y,z), then by label, so that points at the
+          same place (e.g. a cargo and a feature) always come out in the same order
         """
         # c = np.round(coords, decimals=decimals)
 
-        # lexsort wants keys last-to-first, so z, then y, then x
-        order = np.lexsort((coords[:, 2], coords[:, 1], coords[:, 0]))
+        # lexsort wants keys last-to-first
+        label_keys = tuple(cargos[:, j] for j in reversed(range(cargos.shape[1]))) if cargos.ndim == 2 else (cargos,)
+        order = np.lexsort(label_keys + (coords[:, 2], coords[:, 1], coords[:, 0]))
         return coords[order], cargos[order]
 
 if __name__ == "__main__":
